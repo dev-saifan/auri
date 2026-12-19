@@ -1,0 +1,106 @@
+name: Sync Precompiled Arch Packages
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # Runs automatically every day at midnight UTC
+  workflow_dispatch:    # Allows manual trigger from the Actions tab
+
+permissions:
+  contents: write
+
+env:
+  REPO_NAME: custom-arch-repo
+  RELEASE_TAG: repo-latest
+
+jobs:
+  fetch-and-publish:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+
+    steps:
+      - name: Initialize Arch Environment
+        run: |
+          pacman -Syu --noconfirm curl python github-cli zstd tar
+
+      - name: Define Mirrors & Package List
+        run: |
+          mkdir -p /tmp/work/pkgs
+          cd /tmp/work
+
+          # Format: "MIRROR_URL|DB_NAME|PACKAGE_NAME"
+          # Add any apps not on the official AUR (from Chaotic-AUR, EndeavourOS, etc.)
+          cat << 'EOF' > targets.txt
+          https://chaotic.cx|chaotic-aur|google-chrome
+          https://chaotic.cx|chaotic-aur|visual-studio-code-bin
+          https://chaotic.cx|chaotic-aur|discord-canary
+          https://chaotic.cx|chaotic-aur|heroic-games-launcher-bin
+          https://chaotic.cx|chaotic-aur|obs-studio-git
+          https://chaotic.cx|chaotic-aur|vlc-git
+          https://chaotic.cx|chaotic-aur|protonup-qt-bin
+          https://chaotic.cx|chaotic-aur|bottles
+          https://chaotic.cx|chaotic-aur|onlyoffice-bin
+          https://chaotic.cx|chaotic-aur|brave-bin
+          https://alpix.eu|endeavouros|yay
+          https://alpix.eu|endeavouros|downgrade
+          EOF
+
+      - name: Resolve & Download .pkg.tar.zst Files
+        run: |
+          cd /tmp/work
+          python3 - << 'EOF'
+          import os, tarfile, urllib.request, subprocess
+
+          with open("targets.txt") as f:
+              targets = [line.strip().split("|") for line in f if line.strip() and not line.startswith("#")]
+
+          db_cache = {}
+          for mirror, db_name, pkg_name in targets:
+              db_key = f"{mirror}/{db_name}.db"
+              if db_key not in db_cache:
+                  db_file = f"{db_name}.db"
+                  print(f"Downloading database: {db_key}")
+                  urllib.request.urlretrieve(db_key, db_file)
+                  db_cache[db_key] = db_file
+
+              db_file = db_cache[db_key]
+              filename = None
+              with tarfile.open(db_file, "r:*") as tar:
+                  for member in tar.getmembers():
+                      if member.name.endswith("/desc"):
+                          content = tar.extractfile(member).read().decode("utf-8", errors="ignore")
+                          lines = content.splitlines()
+                          if "%NAME%" in lines:
+                              name_idx = lines.index("%NAME%") + 1
+                              if lines[name_idx] == pkg_name and "%FILENAME%" in lines:
+                                  fn_idx = lines.index("%FILENAME%") + 1
+                                  filename = lines[fn_idx]
+                                  break
+
+              if filename:
+                  pkg_url = f"{mirror}/{filename}"
+                  out_path = os.path.join("pkgs", filename)
+                  print(f"Fetching {pkg_name} -> {filename}")
+                  subprocess.run(["curl", "-fL", "--retry", "3", pkg_url, "-o", out_path], check=True)
+              else:
+                  print(f"WARNING: {pkg_name} not found in {db_name}")
+          EOF
+
+      - name: Generate Pacman Repository Database
+        run: |
+          cd /tmp/work/pkgs
+          repo-add ${REPO_NAME}.db.tar.gz *.pkg.tar.zst
+          # Replace symlinks with real files because GitHub Releases doesn't preserve symlinks
+          rm -f ${REPO_NAME}.db ${REPO_NAME}.files
+          cp ${REPO_NAME}.db.tar.gz ${REPO_NAME}.db
+          cp ${REPO_NAME}.files.tar.gz ${REPO_NAME}.files
+
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd /tmp/work/pkgs
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" --title "Precompiled Arch Repo" --notes "Automated mirror of precompiled .pkg.tar.zst packages."
+          fi
+          gh release upload "${RELEASE_TAG}" * --clobber
