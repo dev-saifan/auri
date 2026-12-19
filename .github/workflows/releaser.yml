@@ -2,8 +2,8 @@ name: Sync Precompiled Arch Packages
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Runs automatically every day at midnight UTC
-  workflow_dispatch:    # Allows manual trigger from the Actions tab
+    - cron: '0 0 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -26,44 +26,43 @@ jobs:
       - name: Define Mirrors & Package List
         run: |
           mkdir -p /tmp/work/pkgs
-          cd /tmp/work
-
-          # Format: "MIRROR_URL|DB_NAME|PACKAGE_NAME"
-          # Add any apps not on the official AUR (from Chaotic-AUR, EndeavourOS, etc.)
-          cat << 'EOF' > targets.txt
-          https://chaotic.cx|chaotic-aur|google-chrome
-          https://chaotic.cx|chaotic-aur|visual-studio-code-bin
-          https://chaotic.cx|chaotic-aur|discord-canary
-          https://chaotic.cx|chaotic-aur|heroic-games-launcher-bin
-          https://chaotic.cx|chaotic-aur|obs-studio-git
-          https://chaotic.cx|chaotic-aur|vlc-git
-          https://chaotic.cx|chaotic-aur|protonup-qt-bin
-          https://chaotic.cx|chaotic-aur|bottles
-          https://chaotic.cx|chaotic-aur|onlyoffice-bin
-          https://chaotic.cx|chaotic-aur|brave-bin
-          https://alpix.eu|endeavouros|yay
-          https://alpix.eu|endeavouros|downgrade
+          cat << 'EOF' > /tmp/work/targets.txt
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|google-chrome
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|visual-studio-code-bin
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|discord-canary
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|heroic-games-launcher-bin
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|obs-studio-git
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|vlc-git
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|protonup-qt-bin
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|bottles
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|onlyoffice-bin
+          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|brave-bin
+          https://ftp.belnet.be/mirror/endeavouros/repo/endeavouros/x86_64|endeavouros|yay
+          https://ftp.belnet.be/mirror/endeavouros/repo/endeavouros/x86_64|endeavouros|downgrade
           EOF
 
       - name: Resolve & Download .pkg.tar.zst Files
         run: |
           cd /tmp/work
           python3 - << 'EOF'
-          import os, tarfile, urllib.request, subprocess
+          import os, tarfile, subprocess
 
           with open("targets.txt") as f:
-              targets = [line.strip().split("|") for line in f if line.strip() and not line.startswith("#")]
+              targets = [
+                  [part.strip() for part in line.split("|")]
+                  for line in f if line.strip() and not line.strip().startswith("#")
+              ]
 
           db_cache = {}
           for mirror, db_name, pkg_name in targets:
-              db_key = f"{mirror}/{db_name}.db"
-              if db_key not in db_cache:
+              db_url = f"{mirror}/{db_name}.db"
+              if db_url not in db_cache:
                   db_file = f"{db_name}.db"
-                  print(f"Downloading database: {db_key}")
-                  urllib.request.urlretrieve(db_key, db_file)
-                  db_cache[db_key] = db_file
+                  print(f"Downloading database: {db_url}")
+                  subprocess.run(["curl", "-fL", "--retry", "3", db_url, "-o", db_file], check=True)
+                  db_cache[db_url] = db_file
 
-              db_file = db_cache[db_key]
+              db_file = db_cache[db_url]
               filename = None
               with tarfile.open(db_file, "r:*") as tar:
                   for member in tar.getmembers():
@@ -90,7 +89,6 @@ jobs:
         run: |
           cd /tmp/work/pkgs
           repo-add ${REPO_NAME}.db.tar.gz *.pkg.tar.zst
-          # Replace symlinks with real files because GitHub Releases doesn't preserve symlinks
           rm -f ${REPO_NAME}.db ${REPO_NAME}.files
           cp ${REPO_NAME}.db.tar.gz ${REPO_NAME}.db
           cp ${REPO_NAME}.files.tar.gz ${REPO_NAME}.files
