@@ -2,8 +2,8 @@ name: Sync Precompiled Arch Packages
 
 on:
   schedule:
-    - cron: '0 0 * * *'
-  workflow_dispatch:
+    - cron: '0 0 * * *' # Runs daily at midnight UTC
+  workflow_dispatch:    # Manual trigger button in Actions tab
 
 permissions:
   contents: write
@@ -21,24 +21,24 @@ jobs:
     steps:
       - name: Initialize Arch Environment
         run: |
-          pacman -Syu --noconfirm curl python github-cli zstd tar git
+          pacman -Syu --noconfirm curl python github-cli git zstd tar
 
       - name: Define Mirrors & Package List
         run: |
           mkdir -p /tmp/work/pkgs
           cat << 'EOF' > /tmp/work/targets.txt
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|google-chrome
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|visual-studio-code-bin
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|discord-canary
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|heroic-games-launcher-bin
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|obs-studio-git
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|vlc-git
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|protonup-qt-bin
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|bottles
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|onlyoffice-bin
-          https://cdn-mirror.chaotic.cx/chaotic-aur/x86_64|chaotic-aur|brave-bin
-          https://ftp.belnet.be/mirror/endeavouros/repo/endeavouros/x86_64|endeavouros|yay
-          https://ftp.belnet.be/mirror/endeavouros/repo/endeavouros/x86_64|endeavouros|downgrade
+          https://chaotic.cx|chaotic-aur|google-chrome
+          https://chaotic.cx|chaotic-aur|visual-studio-code-bin
+          https://chaotic.cx|chaotic-aur|discord-canary
+          https://chaotic.cx|chaotic-aur|heroic-games-launcher-bin
+          https://chaotic.cx|chaotic-aur|obs-studio-git
+          https://chaotic.cx|chaotic-aur|vlc-git
+          https://chaotic.cx|chaotic-aur|protonup-qt-bin
+          https://chaotic.cx|chaotic-aur|bottles
+          https://chaotic.cx|chaotic-aur|onlyoffice-bin
+          https://chaotic.cx|chaotic-aur|brave-bin
+          https://belnet.be|endeavouros|yay
+          https://belnet.be|endeavouros|downgrade
           EOF
 
       - name: Resolve & Download .pkg.tar.zst Files
@@ -98,7 +98,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp/work/pkgs
-          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release create "${RELEASE_TAG}" --title "Precompiled Arch Repo" --notes "Automated mirror of precompiled .pkg.tar.zst packages."
+          if ! gh release view "${RELEASE_TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "Precompiled Arch Repo" \
+              --notes "Automated mirror of precompiled .pkg.tar.zst packages."
+          else
+            # Delete outdated package files so the release never hits the 1,000-asset limit
+            gh release view "${RELEASE_TAG}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | \
+              xargs -r -I {} gh release delete-asset "${RELEASE_TAG}" "{}" --repo "${{ github.repository }}" -y
           fi
-          gh release upload "${RELEASE_TAG}" * --clobber
+          gh release upload "${RELEASE_TAG}" * --repo "${{ github.repository }}" --clobber
