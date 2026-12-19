@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: Initialize Arch Environment
         run: |
-          pacman -Syu --noconfirm curl python github-cli zstd tar
+          pacman -Syu --noconfirm curl python github-cli zstd tar git
 
       - name: Define Mirrors & Package List
         run: |
